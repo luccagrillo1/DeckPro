@@ -45,7 +45,7 @@ const MACHINE_CONFIG_KEYS = [
   // Stage screen UUIDs are made by each Mac's own Pro7 install.
   'stageScreen',
   // Speaker Notes file pickers: Drive accounts and folders differ per Mac.
-  'notesDriveAccount', 'notesDriveStartFolder', 'notesLastFolder', 'notesLastDriveFolder',
+  'notesDriveAccount', 'notesDriveStartFolder', 'notesLastFolder', 'notesLastDriveFolder', 'notesPickerFolder',
 ];
 const SYNC_EVERY_MS  = 10 * 1000;
 const NUDGE_DELAY_MS = 3 * 1000;

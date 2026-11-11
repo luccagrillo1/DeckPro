@@ -4,3 +4,6 @@ dist/
 *.log
 .claude/
 graphify-out/
+
+# Google Cloud keys for the Speaker Notes Drive picker (ships in the app, never on GitHub)
+google-keys.json

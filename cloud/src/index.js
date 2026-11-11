@@ -39,7 +39,8 @@ export default {
     try {
       const route = `${req.method} ${url.pathname}`;
       switch (route) {
-        case 'GET /':              return text('DeckPro Cloud');
+        case 'GET /':              return html(HOME_PAGE);
+        case 'GET /privacy':       return html(PRIVACY_PAGE);
         case 'POST /auth/begin':   return authBegin(req, env);
         case 'GET /auth/start':    return authStart(url, env);
         case 'GET /auth/callback': return authCallback(url, env);
@@ -71,6 +72,30 @@ export default {
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
+function html(body) {
+  return new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+}
+
+// Public pages Google's sign-in setup links to (home page + privacy policy).
+const PAGE = (title, body) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<style>body{font:16px/1.6 -apple-system,system-ui,sans-serif;max-width:680px;margin:48px auto;padding:0 16px;color:#222;background:#fff}h1{font-size:26px}h2{font-size:18px;margin-top:28px}a{color:#c2551f}@media(prefers-color-scheme:dark){body{background:#1b1b1b;color:#e8e8e8}a{color:#f08a4b}}</style>
+${body}</html>`;
+const HOME_PAGE = PAGE('DeckPro', `<h1>DeckPro</h1>
+<p>DeckPro is a Mac app a church media team uses to build ProPresenter message slides. This service syncs DeckPro decks and settings between the team's Macs.</p>
+<p>DeckPro can sign in with Google to sync between Macs, and to open speaker notes from Google Docs that you pick in Google's own file picker.</p>
+<p><a href="/privacy">Privacy policy</a></p>`);
+const PRIVACY_PAGE = PAGE('DeckPro privacy policy', `<h1>DeckPro privacy policy</h1>
+<p>Last updated November 11, 2026.</p>
+<h2>What DeckPro uses from your Google account</h2>
+<p><strong>Sign-in (email and basic profile).</strong> Used only to know which DeckPro Cloud space is yours and show who is signed in.</p>
+<p><strong>Google Drive files you pick (drive.file).</strong> When you pick a Google Doc in DeckPro's Google Drive picker, DeckPro reads that Doc so it can show it as speaker notes on your Mac. DeckPro cannot see any other file in your Drive, never changes or deletes your files, and does not send their contents to DeckPro Cloud or anyone else.</p>
+<h2>What is stored</h2>
+<p>DeckPro Cloud stores your email, name and profile picture from Google plus the decks, styles and preferences you choose to sync. Google sign-in tokens for the Drive picker stay on your own Mac, encrypted in its Keychain.</p>
+<h2>Sharing</h2>
+<p>Nothing is sold or shared with third parties. Data is used only to run DeckPro. Use of information received from Google APIs follows the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including its Limited Use requirements.</p>
+<h2>Removing your data</h2>
+<p>Sign out in DeckPro to remove the Drive sign-in from your Mac, or remove DeckPro's access at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>. To delete your DeckPro Cloud data, contact the DeckPro administrator at your church.</p>`);
+
 function text(body, status = 200) {
   return new Response(body, { status, headers: { 'Content-Type': 'text/plain' } });
 }

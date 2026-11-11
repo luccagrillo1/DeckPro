@@ -1064,6 +1064,9 @@ app.get('/api/gdrive-pdf', async (req, res) => {
   }
 });
 
+// ── Google sign-in (Speaker Notes Drive picker) ───────────────────────────
+const googleAuth = require('./googleAuth')(app, DATA_DIR);
+
 // ── Google Doc → HTML intake (rich Smart Notes) ───────────────────────────
 // Returns the doc as structured HTML so the client can render it in DeckPro's
 // own DOM and scan/suggest/drag/link. PDFs stay on the iframe viewer.
@@ -1075,7 +1078,7 @@ const GDRIVE_HTML_MAX_MB = 50;
 
 // One HTML fetch from Google (follows redirects, size-capped, sign-in pages
 // reported as errors). Shared by the whole-doc and per-tab exports.
-function fetchGoogleHtml(url) {
+function fetchGoogleHtml(url, token) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const fail = (err) => {
@@ -1093,7 +1096,9 @@ function fetchGoogleHtml(url) {
         if (redirectCount > 5) return fail(new Error('Too many redirects'));
         const absoluteUrl = new URL(targetUrl).toString();
         const mod = isHttpsUrl(absoluteUrl) ? https : http;
-        const r2 = mod.get(absoluteUrl, { headers: { 'User-Agent': 'Mozilla/5.0' }, timeout: 15000 }, (r) => {
+        // The sign-in token only ever goes to Google's own hosts.
+        const authHdr = token && /(^|\.)(google|googleapis)\.com$/.test(new URL(absoluteUrl).hostname) ? { Authorization: `Bearer ${token}` } : {};
+        const r2 = mod.get(absoluteUrl, { headers: { 'User-Agent': 'Mozilla/5.0', ...authHdr }, timeout: 15000 }, (r) => {
           try {
             if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location) {
               r.resume();
@@ -1102,7 +1107,9 @@ function fetchGoogleHtml(url) {
             }
             if (r.statusCode !== 200) {
               r.resume();
-              return fail(new Error(`Google returned ${r.statusCode} — make sure the doc is shared "Anyone with the link"`));
+              return fail(new Error(token
+                ? `Google returned ${r.statusCode} — pick the doc with Google Drive… so DeckPro can open it`
+                : `Google returned ${r.statusCode} — make sure the doc is shared "Anyone with the link"`));
             }
             const ct = r.headers['content-type'] || '';
             if (!ct.includes('html')) {
@@ -1157,6 +1164,36 @@ async function listGoogleDocTabs(base) {
   return tabs;
 }
 
+// Signed in: the Doc's tabs from the Docs API (nested tabs flattened in order).
+function fetchGoogleJson(url, token) {
+  return new Promise((resolve, reject) => {
+    const r = https.get(url, { headers: { Authorization: `Bearer ${token}` }, timeout: 15000 }, res => {
+      let buf = '';
+      res.setEncoding('utf8');
+      res.on('data', d => { buf += d; });
+      res.on('end', () => {
+        let j = null;
+        try { j = JSON.parse(buf); } catch (_) {}
+        if (res.statusCode !== 200) return reject(new Error((j && j.error && j.error.message) || `Google returned ${res.statusCode}`));
+        resolve(j);
+      });
+    });
+    r.on('timeout', () => { r.destroy(); reject(new Error('Request timed out')); });
+    r.on('error', reject);
+  });
+}
+async function listGoogleDocTabsApi(id, token) {
+  const nest = 'tabProperties(tabId,title),childTabs(tabProperties(tabId,title),childTabs(tabProperties(tabId,title)))';
+  const j = await fetchGoogleJson(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(id)}?includeTabsContent=true&fields=${encodeURIComponent(`tabs(${nest})`)}`, token);
+  const out = [];
+  const walk = list => (list || []).forEach(t => {
+    if (t.tabProperties) out.push({ id: t.tabProperties.tabId, title: t.tabProperties.title || '' });
+    walk(t.childTabs);
+  });
+  walk(j.tabs);
+  return out;
+}
+
 // Visible text of an exported Doc, for comparing two exports.
 function googleHtmlText(html) {
   return String(html || '').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
@@ -1173,15 +1210,27 @@ app.get('/api/gdrive-html', async (req, res) => {
   }
 
   const base = `https://docs.google.com/document/d/${parsed.id}`;
+  // Signed in with Google (Speaker Notes → Google Drive…): open the doc as
+  // the user, so it needn't be shared publicly. Falls back to the public
+  // link when the sign-in can't open it (a doc pasted, never picked).
+  let token = null;
+  try { token = await googleAuth.accessToken(); } catch (_) { token = null; }
   try {
-    const html = await fetchGoogleHtml(`${base}/export?format=html`);
+    let html;
+    if (token) {
+      try { html = await fetchGoogleHtml(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(parsed.id)}/export?mimeType=text/html`, token); }
+      catch (_) { token = null; }
+    }
+    if (!html) html = await fetchGoogleHtml(`${base}/export?format=html`);
     // Docs with tabs: the plain export runs every tab together with no break,
     // so fetch each tab on its own (export?tab=) and send them separately.
     let tabs = null;
     try {
-      const list = await listGoogleDocTabs(base);
+      let list = null;
+      if (token) list = await listGoogleDocTabsApi(parsed.id, token).catch(() => null);
+      if (!list) list = await listGoogleDocTabs(base);
       if (list.length > 1) {
-        const got = await Promise.all(list.map(t => fetchGoogleHtml(`${base}/export?format=html&tab=${encodeURIComponent(t.id)}`)
+        const got = await Promise.all(list.map(t => fetchGoogleHtml(`${base}/export?format=html&tab=${encodeURIComponent(t.id)}`, token)
           .then(h => ({ ...t, html: h })).catch(() => null)));
         // An unknown tab id exports the first tab, so drop repeats of it.
         const first = got[0] && googleHtmlText(got[0].html);

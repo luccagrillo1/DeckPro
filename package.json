@@ -1,7 +1,7 @@
 {
   "name": "deckpro",
   "productName": "DeckPro",
-  "version": "4.45.1",
+  "version": "4.46.0",
   "description": "ProPresenter 7 slide deck builder for Canvas Church",
   "main": "main.js",
   "scripts": {
@@ -58,6 +58,8 @@
       "extractScheme.js",
       "diffPresentation.js",
       "styleSample.js",
+      "googleAuth.js",
+      "google-keys.json",
       "public/**/*",
       "ProPresenter7-Proto/**/*",
       "node_modules/**/*",

@@ -2,9 +2,17 @@
 
 // ─── Version & Changelog ──────────────────────────────────────────────────────
 
-const APP_VERSION = '4.45.1';
+const APP_VERSION = '4.46.0';
 
 const CHANGELOG = [
+  {
+    version: '4.46.0',
+    date: '2026-11-11',
+    changes: [
+      "New: Sign in with Google for Speaker Notes (Preferences → Your Setup → Speaker Notes). Signed in, Google Drive… opens Google's own file picker (Last folder, My Drive, Shared drives, Shared with me) right in DeckPro, so you don't need Google Drive for desktop. Docs you pick open even when they aren't shared \"Anyone with the link\", and tabs still work. DeckPro can only see the Docs you pick. The sign-in stays on this Mac, encrypted in the Keychain.",
+      "It needs your church's Google Cloud keys (Client ID, secret, API key, project number) entered once under Google Cloud keys. Without them, Google Drive… still uses Google Drive for desktop like before.",
+    ],
+  },
   {
     version: '4.45.1',
     date: '2026-11-11',
@@ -3610,6 +3618,7 @@ const DEFAULT_STATE = () => ({
     notesUseNearbyRefs:  true, // pair highlighted Content with a nearby unhighlighted scripture ref above it
     notesDriveAccount:   '',   // Google Drive… opens this Drive for desktop account ('' = first)
     notesDriveStartFolder: '', // …and starts in this folder ('' = the last one picked from)
+    notesPickerFolder:   '',   // Google Picker: Drive folder id of the last Doc picked (this Mac)
     notesLastFolder:     '',   // last folder Browse… picked from
     notesLastDriveFolder: '',  // last folder Google Drive… picked from
     bookNames:           {},  // e.g. { acts: 'Acts of the Apostles', songOfSolomon: 'Song of Songs' }
@@ -4394,6 +4403,37 @@ function showConfirmModal(title, body, confirmLabel, onConfirm, opts = {}) {
 }
 
 // Yes / No question in the app's own modal → resolves true or false.
+// Google's Picker script, loaded once on first use.
+let _gpickerLoad = null;
+function loadGooglePicker() {
+  if (window.google?.picker) return Promise.resolve();
+  if (_gpickerLoad) return _gpickerLoad;
+  _gpickerLoad = new Promise((resolve, reject) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://apis.google.com/js/api.js';
+    sc.onload = () => window.gapi.load('picker', { callback: resolve, onerror: () => reject(new Error("Google's file picker didn't load.")) });
+    sc.onerror = () => reject(new Error("Couldn't reach Google. Check the internet connection."));
+    document.head.appendChild(sc);
+  }).catch(e => { _gpickerLoad = null; throw e; });
+  return _gpickerLoad;
+}
+
+// Opens Google sign-in in the browser and waits (up to 5 min) for it to land.
+async function googleSignIn() {
+  const d = await fetch('/api/google/signin', { method: 'POST' }).then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+  if (!d.ok) { toast('error', 'Google sign-in', d.error); return false; }
+  window.open(d.url, '_blank');
+  toast('info', 'Google sign-in', 'Finish signing in in your browser, then come back here.');
+  const until = Date.now() + 5 * 60000;
+  while (Date.now() < until) {
+    await new Promise(r => setTimeout(r, 1500));
+    const st = await fetch('/api/google/status').then(r => r.json()).catch(() => ({}));
+    if (st.signedIn) { toast('success', 'Signed in to Google', st.email || ''); return true; }
+    if (st.error) { toast('error', 'Google sign-in', st.error); return false; }
+  }
+  return false;
+}
+
 function askYesNo(title, body) {
   return new Promise(resolve => showConfirmModal(title, body, 'Yes', () => resolve(true), { cancelLabel: 'No', onCancel: () => resolve(false) }));
 }
@@ -7847,6 +7887,24 @@ function renderConfigPanel(panel) {
       <div class="settings-section">
         <h3>Speaker Notes</h3>
         <div class="settings-row" style="align-items:center">
+          <label style="min-width:100px;font-size:13px;color:var(--muted)">Google</label>
+          <span id="cfg-google-status" style="flex:1;min-width:0;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)">Checking…</span>
+          <button class="btn-browse" id="btn-google-signin" type="button" style="display:none">Sign in with Google</button>
+          <button class="btn-browse" id="btn-google-signout" type="button" style="display:none">Sign out</button>
+        </div>
+        <details class="settings-disclosure" id="cfg-google-keys" style="margin-top:6px">
+          <summary style="font-size:12.5px;color:var(--muted);cursor:pointer">Google Cloud keys</summary>
+          <div style="font-size:11.5px;color:var(--muted);margin:6px 0 8px;line-height:1.5">From your Google Cloud project (APIs &amp; Services → Credentials). Saved on this Mac only. Leave the secret and API key blank to keep the ones already saved.</div>
+          <div class="settings-row" style="align-items:center"><label style="min-width:100px;font-size:13px;color:var(--muted)">Client ID</label><input id="cfg-g-clientId" type="text" style="flex:1;min-width:0" autocomplete="off" spellcheck="false"></div>
+          <div class="settings-row" style="align-items:center;margin-top:6px"><label style="min-width:100px;font-size:13px;color:var(--muted)">Client secret</label><input id="cfg-g-clientSecret" type="password" style="flex:1;min-width:0" autocomplete="off"></div>
+          <div class="settings-row" style="align-items:center;margin-top:6px"><label style="min-width:100px;font-size:13px;color:var(--muted)">API key</label><input id="cfg-g-apiKey" type="password" style="flex:1;min-width:0" autocomplete="off"></div>
+          <div class="settings-row" style="align-items:center;margin-top:6px"><label style="min-width:100px;font-size:13px;color:var(--muted)">Project number</label><input id="cfg-g-appId" type="text" inputmode="numeric" style="flex:1;min-width:0" autocomplete="off"></div>
+          <div class="settings-row" style="justify-content:flex-end;margin-top:8px"><button class="btn-browse" id="btn-google-keys-save" type="button">Save keys</button></div>
+        </details>
+        <div style="font-size:11.5px;color:var(--muted);margin:6px 0 12px;line-height:1.5">
+          Signed in, Google Drive… shows Google's own file picker, and DeckPro opens the Docs you pick even if they aren't shared publicly. DeckPro can only see Docs you pick. Without it, Google Drive… uses Google Drive for desktop below.
+        </div>
+        <div class="settings-row" style="align-items:center">
           <label style="min-width:100px;font-size:13px;color:var(--muted)">Drive account</label>
           <select id="cfg-notes-drive-account" class="fav-select" style="flex:1;min-width:0;max-width:100%">
             <option value="">First one on this Mac</option>
@@ -8074,6 +8132,41 @@ function renderConfigPanel(panel) {
     cfg.pro7Password = e.target.value;
     saveState();
   });
+
+  // Speaker Notes → Google sign-in + Cloud keys
+  const gStatusEl = document.getElementById('cfg-google-status');
+  if (gStatusEl) {
+    const inBtn = document.getElementById('btn-google-signin');
+    const outBtn = document.getElementById('btn-google-signout');
+    const paint = st => {
+      if (!document.body.contains(gStatusEl)) return;
+      inBtn.style.display = st.configured && !st.signedIn ? '' : 'none';
+      outBtn.style.display = st.signedIn ? '' : 'none';
+      gStatusEl.textContent = st.signedIn ? `Signed in${st.email ? ' as ' + st.email : ''}`
+        : st.configured ? 'Not signed in' : 'Add the Google Cloud keys below to turn this on';
+      if (!st.configured) document.getElementById('cfg-google-keys').open = true;
+    };
+    const refresh = () => fetch('/api/google/status').then(r => r.json()).then(paint).catch(() => { gStatusEl.textContent = "Couldn't check"; });
+    refresh();
+    fetch('/api/google/keys').then(r => r.json()).then(k => {
+      document.getElementById('cfg-g-clientId').value = k.clientId || '';
+      document.getElementById('cfg-g-appId').value = k.appId || '';
+      document.getElementById('cfg-g-clientSecret').placeholder = k.hasSecret ? 'Saved' : '';
+      document.getElementById('cfg-g-apiKey').placeholder = k.hasApiKey ? 'Saved' : '';
+      if (k.source === 'app') document.getElementById('cfg-google-keys').querySelector('summary').textContent = 'Google Cloud keys (built into this copy of DeckPro)';
+    }).catch(() => {});
+    inBtn.addEventListener('click', async () => { inBtn.disabled = true; await googleSignIn(); inBtn.disabled = false; refresh(); });
+    outBtn.addEventListener('click', async () => { await fetch('/api/google/signout', { method: 'POST' }).catch(() => {}); refresh(); });
+    document.getElementById('btn-google-keys-save').addEventListener('click', async () => {
+      const val = id => document.getElementById(id).value.trim();
+      const st = await fetch('/api/google/keys', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientId: val('cfg-g-clientId'), clientSecret: val('cfg-g-clientSecret'), apiKey: val('cfg-g-apiKey'), appId: val('cfg-g-appId') }) })
+        .then(r => r.json()).catch(e => ({ error: e.message }));
+      if (st.error && !st.ok) { toast('error', 'Google keys', st.error); return; }
+      toast('success', 'Google keys saved', st.configured ? 'Now sign in with Google.' : 'Still missing a key.');
+      paint(st);
+    });
+  }
 
   // Speaker Notes → Google Drive account + start folder
   const driveSel = document.getElementById('cfg-notes-drive-account');
@@ -15172,7 +15265,60 @@ function attachPdfHandlers() {
   });
 
   browseBtn?.addEventListener('click', () => browseNotes(false));
-  document.getElementById('btn-notes-gdrive-browse')?.addEventListener('click', () => browseNotes(true));
+  document.getElementById('btn-notes-gdrive-browse')?.addEventListener('click', () => pickFromGoogleDrive());
+
+  // Google Drive…: Google's own file picker when this Mac is signed in to
+  // Google (Preferences → General → Speaker Notes); otherwise the Drive for
+  // desktop folder, if that's installed.
+  async function pickFromGoogleDrive() {
+    const st = await fetch('/api/google/status').then(r => r.json()).catch(() => ({}));
+    if (st.signedIn) return openDrivePicker();
+    if (st.configured) {
+      if (await askYesNo('Sign in with Google?', "Your browser opens to sign in. After that, Google Drive… shows your Drive here and DeckPro can open the Docs you pick, shared publicly or not.")) {
+        if (await googleSignIn()) return openDrivePicker();
+      }
+      return;
+    }
+    const accts = await fetch('/api/notes/drive-accounts').then(r => r.json()).catch(() => ({}));
+    if (accts.accounts?.length) return browseNotes(true);
+    toast('error', 'Google Drive', 'Set up Google sign-in in Preferences → General → Speaker Notes, or paste the Doc\'s link.');
+  }
+
+  async function openDrivePicker() {
+    const tok = await fetch('/api/google/picker-token').then(r => r.json()).catch(e => ({ ok: false, error: e.message }));
+    if (!tok.ok) {
+      if (tok.signedIn === false) return pickFromGoogleDrive();
+      toast('error', 'Google Drive', tok.error || 'Could not reach Google.');
+      return;
+    }
+    try { await loadGooglePicker(); }
+    catch (e) { toast('error', 'Google Drive', e.message); return; }
+    const P = google.picker;
+    const mime = 'application/vnd.google-apps.document';
+    const cfg = state.config;
+    const view = (label, set) => { const v = new P.DocsView(P.ViewId.DOCS).setMimeTypes(mime).setIncludeFolders(true).setMode(P.DocsViewMode.LIST); set?.(v); if (label) v.setLabel(label); return v; };
+    const b = new P.PickerBuilder()
+      .setTitle('Pick speaker notes')
+      .setOAuthToken(tok.accessToken)
+      .setDeveloperKey(tok.apiKey)
+      .setAppId(tok.appId)
+      .setOrigin(window.location.origin)
+      .enableFeature(P.Feature.SUPPORT_DRIVES)
+      .setSize(Math.min(1051, window.innerWidth - 40), Math.min(650, window.innerHeight - 40));
+    if (cfg.notesPickerFolder) b.addView(view('Last folder', v => v.setParent(cfg.notesPickerFolder)));
+    b.addView(view('My Drive', v => v.setOwnedByMe(true).setParent('root')))
+     .addView(view('Shared drives', v => v.setEnableDrives(true)))
+     .addView(view('Shared with me', v => v.setOwnedByMe(false)))
+     .addView(new P.DocsView(P.ViewId.RECENTLY_PICKED).setMimeTypes(mime));
+    b.setCallback(data => {
+      if (data[P.Response.ACTION] !== P.Action.PICKED) return;
+      const doc = data[P.Response.DOCUMENTS]?.[0];
+      if (!doc) return;
+      if (doc[P.Document.PARENT_ID]) { cfg.notesPickerFolder = doc[P.Document.PARENT_ID]; saveState(); }
+      loadGdriveNotes(`https://docs.google.com/document/d/${doc[P.Document.ID]}/edit`);
+    });
+    b.build().setVisible(true);
+  }
 
   async function loadGdrivePdf(url) {
     if (!url) return;
@@ -17437,7 +17583,7 @@ const PERSISTENT_CONFIG_FIELDS = [
   'speakers', 'notesStyleMap', 'capitalizeDivinePronouns',
   'notesUseNearbyRefs', 'rcLocks', 'deckNameBlocks', 'sampleNameBlocks', 'checklistItems',
   // Speaker Notes file pickers (this Mac only — paths differ per Mac)
-  'notesDriveAccount', 'notesDriveStartFolder', 'notesLastFolder', 'notesLastDriveFolder',
+  'notesDriveAccount', 'notesDriveStartFolder', 'notesLastFolder', 'notesLastDriveFolder', 'notesPickerFolder',
 ];
 const PERSISTENT_STATE_FIELDS = [
   'styleSchemes', 'globalTypography', 'globalLayout', 'globalFontAdv',
@@ -18295,7 +18441,7 @@ function helpSections() {
       <p>Each deck remembers its own notes doc. Open a different deck and the panel switches to <em>that</em> deck's own doc (or shows the empty drop zone if it doesn't have one) — it's never one shared doc bleeding across every deck you work on.</p>
 
       <h4>Other files and Google Drive</h4>
-      <p><strong>Google Drive…</strong> opens a file picker in your Google Drive for desktop folder — pick a Doc and DeckPro loads the live Doc, the same as pasting its link. <strong>Browse…</strong> picks any notes file on the Mac. PDF, Word (.docx/.doc), RTF, OpenDocument, HTML, plain text and Markdown all work, and you can drag any of them onto the panel. Picked files are remembered with the deck and ⟳ reloads them; dropped files aren't remembered. PDFs open in the PDF viewer, so they don't get Suggested Slides.</p>
+      <p><strong>Google Drive…</strong> opens Google's own Drive picker once this Mac is signed in to Google (Preferences → Your Setup → Speaker Notes → Sign in with Google). Picked Docs open even if they aren't shared publicly, and DeckPro can only see the Docs you pick. Not signed in, it opens a file picker in your Google Drive for desktop folder — pick a Doc and DeckPro loads the live Doc, the same as pasting its link. <strong>Browse…</strong> picks any notes file on the Mac. PDF, Word (.docx/.doc), RTF, OpenDocument, HTML, plain text and Markdown all work, and you can drag any of them onto the panel. Picked files are remembered with the deck and ⟳ reloads them; dropped files aren't remembered. PDFs open in the PDF viewer, so they don't get Suggested Slides.</p>
 
       <h4>Google Docs tabs</h4>
       <p>A Doc with tabs keeps them: each tab is shown under its own name with a divider between them, and a strip across the top of the panel jumps to any tab. The tab you're reading stays lit as you scroll. Everything in every tab can still be dragged into slides.</p>
