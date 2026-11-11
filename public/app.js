@@ -2,9 +2,16 @@
 
 // ─── Version & Changelog ──────────────────────────────────────────────────────
 
-const APP_VERSION = '4.45.0';
+const APP_VERSION = '4.45.1';
 
 const CHANGELOG = [
+  {
+    version: '4.45.1',
+    date: '2026-11-11',
+    changes: [
+      "Speaker Notes: in a Google Doc with tabs, Suggested Slides only shows the tab you're on. Click a tab (or scroll into it) and the tray switches to that tab's slides. A scripture's verse text no longer runs on into the next tab.",
+    ],
+  },
   {
     version: '4.45.0',
     date: '2026-11-04',
@@ -15431,10 +15438,18 @@ function processNotesTabs(tabs, id) {
 
 // Tab strip above the doc: click a tab to jump to it; the tab you're reading
 // stays lit while you scroll.
+let _notesActiveTab = -1; // Doc tab being read; -1 = doc has no tabs (show every suggestion)
+function setNotesActiveTab(i) {
+  if (i === _notesActiveTab) return;
+  _notesActiveTab = i;
+  _selectedPointKeys.clear();
+  renderNotesTray();
+}
 function renderNotesTabStrip(tabs) {
   const strip = document.getElementById('notes-tab-strip');
   const scroll = document.getElementById('notes-doc-scroll');
   if (!strip || !scroll) return;
+  _notesActiveTab = tabs && tabs.length >= 2 ? 0 : -1;
   if (!tabs || tabs.length < 2) { strip.style.display = 'none'; strip.innerHTML = ''; scroll.onscroll = null; return; }
   strip.innerHTML = tabs.map((t, i) => `<button type="button" class="notes-tab-btn${i ? '' : ' on'}" data-tab="${i}">${esc(t)}</button>`).join('');
   strip.style.display = '';
@@ -15442,6 +15457,8 @@ function renderNotesTabStrip(tabs) {
   strip.querySelectorAll('.notes-tab-btn').forEach(b => b.addEventListener('click', () => {
     const sec = sections()[Number(b.dataset.tab)];
     if (sec) scroll.scrollTo({ top: sec.offsetTop - 4, behavior: 'smooth' });
+    strip.querySelectorAll('.notes-tab-btn').forEach(x => x.classList.toggle('on', x === b));
+    setNotesActiveTab(Number(b.dataset.tab));
   }));
   scroll.onscroll = () => {
     // At the very bottom a short last tab can't reach the top, so light the
@@ -15451,6 +15468,7 @@ function renderNotesTabStrip(tabs) {
     let cur = 0;
     sections().forEach((sec, i) => { if (sec.offsetTop <= y) cur = i; });
     strip.querySelectorAll('.notes-tab-btn').forEach(b => b.classList.toggle('on', Number(b.dataset.tab) === cur));
+    setNotesActiveTab(cur);
   };
 }
 
@@ -15566,7 +15584,9 @@ function extractNotesBlocks() {
     });
     if (bg) colorSet.add(bg);
     const idx = blocks.length;
-    blocks.push({ tag: el.tagName.toLowerCase(), text, bg, idx, boldPhrases: extractBoldPhrases(el), highlightedText: extractHighlightedText(el) });
+    const tabEl = el.closest('.notes-tab');
+    const tab = tabEl ? Number(tabEl.dataset.tab) : -1;
+    blocks.push({ tag: el.tagName.toLowerCase(), text, bg, idx, tab, boldPhrases: extractBoldPhrases(el), highlightedText: extractHighlightedText(el) });
     el.dataset.notesBlock = idx;
   });
   _notesDoc.blocks  = blocks;
@@ -15791,6 +15811,8 @@ function buildNotesSuggestions() {
 
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i]; b._i = i;
+    // A scripture's verse text never carries over into the next Doc tab.
+    if (i > 0 && blocks[i - 1].tab !== b.tab) { scriptureContinuation = null; finalizeScriptureChain(); }
     const role = resolveBlockRole(b);
     if (role === 'ignore') { scriptureContinuation = null; finalizeScriptureChain(); continue; }
     if (RESPONSE_TRIGGER.test(b.text.trim()) && collectResponses(blocks, i).bullets.length) {
@@ -15909,12 +15931,12 @@ function renderNotesTray() {
   const fab = document.getElementById('notes-tray-fab');
   fab?.classList.toggle('on', open); // only shown while the tray is closed
 
-  const sugs = (_notesDoc && _notesDoc.suggestions) || [];
+  const sugs = notesVisibleSuggestions();
   const fabCount = document.getElementById('notes-tray-fab-count');
   if (fabCount) fabCount.textContent = sugs.length && !open ? String(sugs.length) : '';
   if (count) count.textContent = sugs.length ? String(sugs.length) : '';
   if (!sugs.length) {
-    body.innerHTML = `<p class="notes-tray-empty">No suggestions found in this doc.</p>`;
+    body.innerHTML = `<p class="notes-tray-empty">No suggestions found in this ${_notesActiveTab >= 0 ? 'tab' : 'doc'}.</p>`;
     return;
   }
   // Selections only make sense for suggestions still on screen.
@@ -15953,6 +15975,15 @@ function renderNotesTray() {
         <button class="sug-btn sug-ignore" data-key="${esc(s.key)}">Ignore</button>
       </div>
     </div>`).join('');
+}
+
+// Only the tab you're reading — a Doc with tabs is usually one tab per
+// service/campus/week, so other tabs' slides don't belong in this deck.
+function notesVisibleSuggestions() {
+  const sugs = (_notesDoc && _notesDoc.suggestions) || [];
+  if (_notesActiveTab < 0) return sugs;
+  const blocks = _notesDoc.blocks || [];
+  return sugs.filter(s => (blocks[s.blockIdx]?.tab ?? -1) === _notesActiveTab);
 }
 
 function notesSuggestionByKey(key) {
