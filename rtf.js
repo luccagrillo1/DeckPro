@@ -394,7 +394,8 @@ function resetCharFmt(adv) {
 function textStroke(adv, textHex, extraHexColors = []) {
   const on = !!(adv && adv.strokeEnabled);
   const strokeHex = on ? (adv.strokeColor || '#000000') : '#000000';
-  const sw = on ? Math.round((adv.strokeWidth ?? 1) * 20) : 20;
+  // Explicitly off in the style = no outline; unset (no style passed) keeps the legacy 1px black.
+  const sw = on ? Math.round((adv.strokeWidth ?? 1) * 20) : (adv && adv.strokeEnabled === false ? 0 : 20);
   return { colortbl: makeColortbl(['#ffffff', textHex || '#ffffff', strokeHex, ...extraHexColors]), sw };
 }
 
@@ -710,8 +711,9 @@ function rtfResponseBody(text, style = {}) {
   const color   = adv.color || '#ffffff';
   const fonttbl = `{\\fonttbl\\f0\\fnil\\fcharset0 ${font};}`;
   const pard    = makePard({ ...adv, alignment: adv.alignment || 'center' }, false);
-  const body    = `\\f0\\fs${fs} \\cf2 ${cf}\\CocoaLigature0 \\outl0\\strokewidth-20 \\strokec3 ${escapeRtf(text || '')}`;
-  return toBase64(rtfDoc({ fonttbl, colortbl: makeColortbl(['#ffffff', color, '#000000']), pard, body }));
+  const { colortbl, sw } = textStroke(adv, color);
+  const body    = `\\f0\\fs${fs} \\cf2 ${cf}\\CocoaLigature0 \\outl0\\strokewidth-${sw} \\strokec3 ${escapeRtf(text || '')}`;
+  return toBase64(rtfDoc({ fonttbl, colortbl, pard, body }));
 }
 
 /**

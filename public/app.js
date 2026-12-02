@@ -2,9 +2,16 @@
 
 // ─── Version & Changelog ──────────────────────────────────────────────────────
 
-const APP_VERSION = '4.46.0';
+const APP_VERSION = '4.46.1';
 
 const CHANGELOG = [
+  {
+    version: '4.46.1',
+    date: '2026-12-02',
+    changes: [
+      "Fixed: turning Outline or Shadow off in a style now exports with no outline and no shadow. Before, an off outline still exported as a thin black outline and an off shadow still exported the default drop shadow.",
+    ],
+  },
   {
     version: '4.46.0',
     date: '2026-11-11',

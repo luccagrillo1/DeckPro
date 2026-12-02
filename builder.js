@@ -455,6 +455,7 @@ function paraAlign(adv, dflt = 'left') {
 }
 
 function resolveTextStroke(adv) {
+  if (adv?.strokeEnabled === false) return { strokeWidth: 0, strokeColor: C_BLACK_A }; // switched off = no outline
   if (!adv?.strokeEnabled) return { strokeWidth: -1, strokeColor: C_BLACK_A };
   return {
     strokeWidth: -(adv.strokeWidth ?? 1),
@@ -462,6 +463,7 @@ function resolveTextStroke(adv) {
   };
 }
 function resolveTextShadow(adv, defaultShadow) {
+  if (adv?.shadowEnabled === false) return { ...defaultShadow, enable: false }; // switched off = no shadow
   if (!adv?.shadowEnabled) return defaultShadow;
   return { ...resolveShadow(adv, defaultShadow), enable: true };
 }
