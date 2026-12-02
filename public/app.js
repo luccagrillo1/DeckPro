@@ -2,9 +2,16 @@
 
 // ─── Version & Changelog ──────────────────────────────────────────────────────
 
-const APP_VERSION = '4.46.1';
+const APP_VERSION = '4.46.2';
 
 const CHANGELOG = [
+  {
+    version: '4.46.2',
+    date: '2026-12-02',
+    changes: [
+      "New: every Response Card element on the LED wall (title, Responses 1–4 and your own elements) now shrinks its text to fit its box, so a long response no longer spills out. Each element has a \"Text too long\" choice (Shrink to fit / Leave as is) under Response Card → Text style.",
+    ],
+  },
   {
     version: '4.46.1',
     date: '2026-12-02',
@@ -7404,6 +7411,10 @@ function attachSchemesResponseCardTab(containerId) {
               <div class="tp-num">Align<span class="tp-cell tp-seg">${['left', 'center', 'right'].map(a =>
                 `<button type="button" class="sg-align-cell tp-align rc-align${(cur.align || 'center') === a ? ' on' : ''}" data-align="${a}">${a[0].toUpperCase() + a.slice(1)}</button>`).join('')}</span></div>
             </div>
+            <div class="tp-row">
+              <div class="tp-num">Text too long<span class="tp-cell tp-seg">${[[true, 'Shrink to fit'], [false, 'Leave as is']].map(([v, l]) =>
+                `<button type="button" class="sg-align-cell tp-align rc-shrink${(cur.shrink !== false) === v ? ' on' : ''}" data-shrink="${v}" title="${v ? 'ProPresenter shrinks the text so it fits inside the box' : 'Text keeps its size and can spill out of the box'}">${l}</button>`).join('')}</span></div>
+            </div>
           </div>
           <div class="tp-group">
             <div class="tp-group-lbl">Position &amp; size</div>
@@ -7431,6 +7442,7 @@ function attachSchemesResponseCardTab(containerId) {
     const box = e.target.closest('.tp-el');
     if (box && !el._dragged) { _rcSel = Number(box.dataset.row.slice(2)); render(); return; }
     if (e.target.closest('.rc-align')) { edit(x => { x.align = e.target.closest('.rc-align').dataset.align; }); return; }
+    if (e.target.closest('.rc-shrink')) { edit(x => { x.shrink = e.target.closest('.rc-shrink').dataset.shrink === 'true'; }); return; }
     if (e.target.closest('.rc-color-clear')) { edit(x => { x.color = ''; }); return; }
     if (e.target.closest('.rc-center')) {
       edit(x => { x.x = Math.round(((styleForExport(getScheme()).propCanvasW || 3200) - (x.w ?? 0)) / 2); });

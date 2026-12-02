@@ -714,6 +714,8 @@ function buildResponseCardPropCue(spec, rs = {}) {
       center: align === 'center',
       charCount: (text || '').length,
       vertAlign: 'VERTICAL_ALIGNMENT_MIDDLE',
+      // Shrink to fit unless the element is set to "Leave as is" (shrink: false).
+      scaleBehavior: el.shrink === false ? undefined : 'SCALE_BEHAVIOR_SCALE_FONT_DOWN',
       margins: {},
       adv: { color, alignment: align },
     }, prs);
