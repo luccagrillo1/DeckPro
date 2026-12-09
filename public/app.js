@@ -2,9 +2,16 @@
 
 // ─── Version & Changelog ──────────────────────────────────────────────────────
 
-const APP_VERSION = '4.47.0-beta.1';
+const APP_VERSION = '4.47.0-beta.2';
 
 const CHANGELOG = [
+  {
+    version: '4.47.0-beta.2',
+    date: '2026-12-09',
+    changes: [
+      "New: Ignore all button at the top of the Suggested Slides tray. It clears every suggestion on screen (just the tab you're on, for a Google Doc with tabs) after asking first. Ignored suggestions don't come back for this deck.",
+    ],
+  },
   {
     version: '4.47.0-beta.1',
     date: '2026-12-09',
@@ -16155,7 +16162,11 @@ function renderNotesTray() {
         <button class="sug-btn" id="btn-group-clear">Clear</button>
       </div>
     </div>` : '';
-  body.innerHTML = groupBar + sugs.map(s => `
+  const allBar = sugs.length >= 2 ? `
+    <div class="sug-all-bar">
+      <button class="sug-btn sug-ignore-all" type="button">Ignore all ${sugs.length}</button>
+    </div>` : '';
+  body.innerHTML = allBar + groupBar + sugs.map(s => `
     <div class="sug-card" data-key="${esc(s.key)}" data-block="${s.blockIdx}">
       <div class="sug-top">
         ${s.type === 'point' ? `<input type="checkbox" class="sug-check" data-key="${esc(s.key)}" ${_selectedPointKeys.has(s.key) ? 'checked' : ''}>` : ''}
@@ -16297,6 +16308,17 @@ function notesSuggestionForBlock(blockIdx) {
   return best;
 }
 
+// Ignore every suggestion on screen (this tab only, for a Doc with tabs).
+function notesIgnoreAll(keys) {
+  const set = new Set(keys);
+  if (!state.config.notesIgnored) state.config.notesIgnored = [];
+  for (const k of set) if (!state.config.notesIgnored.includes(k)) state.config.notesIgnored.push(k);
+  if (_notesDoc) _notesDoc.suggestions = _notesDoc.suggestions.filter(s => !set.has(s.key));
+  for (const k of set) _selectedPointKeys.delete(k);
+  saveState();
+  renderNotesTray();
+}
+
 function notesIgnore(key) {
   if (!state.config.notesIgnored) state.config.notesIgnored = [];
   if (!state.config.notesIgnored.includes(key)) state.config.notesIgnored.push(key);
@@ -16413,6 +16435,13 @@ function attachNotesDocHandlers() {
     const verseTrimBtn = e.target.closest('.sug-verse-trim');
     const groupBtn     = e.target.closest('#btn-group-points');
     const clearBtn     = e.target.closest('#btn-group-clear');
+    if (e.target.closest('.sug-ignore-all')) {
+      const keys = notesVisibleSuggestions().map(s => s.key);
+      if (!keys.length) return;
+      askYesNo(`Ignore all ${keys.length} suggestions?`, `They won't be suggested again for this deck. You can still drag anything off the doc yourself.`)
+        .then(yes => { if (yes) notesIgnoreAll(keys); });
+      return;
+    }
     if (groupBtn) {
       const selected = [..._selectedPointKeys]
         .map(k => notesSuggestionByKey(k))
@@ -18575,7 +18604,7 @@ function helpSections() {
       </ul>
 
       <h4>Suggested Slides</h4>
-      <p>DeckPro scans the whole doc and surfaces a <strong>Suggested Slides</strong> tray at the bottom: detected verse references become Scripture suggestions (Bible Lookup runs automatically), headings become Point suggestions, and a heading followed by a bulleted list offers a Revealing option. Each suggestion shows a confidence chip and warns if something matching is already in the deck. Click <strong>Add</strong> or <strong>Ignore</strong> per suggestion — nothing touches the deck until you do.</p>
+      <p>DeckPro scans the whole doc and surfaces a <strong>Suggested Slides</strong> tray at the bottom: detected verse references become Scripture suggestions (Bible Lookup runs automatically), headings become Point suggestions, and a heading followed by a bulleted list offers a Revealing option. Each suggestion shows a confidence chip and warns if something matching is already in the deck. Click <strong>Add</strong> or <strong>Ignore</strong> per suggestion, or <strong>Ignore all</strong> at the top of the tray to clear them all — nothing touches the deck until you do.</p>
       <p><strong>Response Card:</strong> a line that just says "Response" or "Response Card" (highlighted or not) with a list under it becomes one Response suggestion. Add fills the whole card: item 1 → Response 1, item 2 → Response 2, and so on. A locked response (🔒 on the Response Card page) keeps its exact wording and skips the doc's version — handy when the communicator paraphrases Response 1.</p>
       <p class="help-muted">Map specific headings or highlight colors to slide types in <strong>⚙ Style Map</strong> at the top of the doc view, if the doc's formatting doesn't match DeckPro's defaults.</p>
     `,
