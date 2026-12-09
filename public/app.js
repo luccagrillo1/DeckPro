@@ -2,9 +2,17 @@
 
 // ─── Version & Changelog ──────────────────────────────────────────────────────
 
-const APP_VERSION = '4.46.2';
+const APP_VERSION = '4.47.0-beta.1';
 
 const CHANGELOG = [
+  {
+    version: '4.47.0-beta.1',
+    date: '2026-12-09',
+    changes: [
+      "New: Deck Settings. The new sliders button next to QR in the Deck header sets what new slides in this deck start with: Fit Width, + Display 2, Strip, Verse numbers and Superscript. Slides you already made keep their own settings, and you can still change any slide on its own.",
+      "Verse numbers and Superscript are now per slide (the Verses button on a Scripture slide changes only that slide). Before, they were one app-wide switch.",
+    ],
+  },
   {
     version: '4.46.2',
     date: '2026-12-02',
@@ -3624,6 +3632,10 @@ const DEFAULT_STATE = () => ({
     bibleList:           [],  // cached [{id, name, abbreviation}]
     verseNumbers:        false, // prefix each verse with its number on lookup
     verseSuper:          true,  // render verse numbers as superscript
+    // Deck Settings: what NEW Scripture/Point slides start with (this deck
+    // only — not in PERSISTENT_CONFIG_FIELDS). null = built-in defaults; see
+    // deckSlideDefaults(). Each slide can still be toggled on its own.
+    slideDefaults:       null,
     queueMode:           'ref', // queue strip: 'list' | 'ref' | 'refPhrase' | 'fullNext'
     gdriveUrl:           '',  // last-loaded Google Drive notes doc (persists across redeploys)
     notesIgnored:        [],   // suggestion keys the user dismissed (don't re-suggest)
@@ -11646,7 +11658,7 @@ function scriptureForm(slide) {
             ` : ''}
             ${F.verseFormatting ? `
             <div class="verse-fmt-wrap">
-              <button class="btn-sm body-tool-btn ${state.config.verseNumbers ? 'active' : ''}" id="btn-verse-fmt" type="button" data-tip-key="bible-formatting">Verses ⌄</button>
+              <button class="btn-sm body-tool-btn ${slideVerseNums(slide) ? 'active' : ''}" id="btn-verse-fmt" type="button" data-tip-key="bible-formatting">Verses ⌄</button>
             </div>
             ` : ''}
           </div>
@@ -12692,6 +12704,20 @@ function selectSlide(id) {
   render();
 }
 
+// What new Scripture/Point slides start with in this deck (Deck Settings).
+// Unset keys fall back to the old built-in behaviour: Fit Width + Display 2
+// on, Strip off, verse numbers from the app-wide Bible lookup preference.
+function deckSlideDefaults(cfg = state.config) {
+  const d = (cfg && cfg.slideDefaults) || {};
+  return {
+    fitWidth:      d.fitWidth      ?? true,
+    propFitWidth:  d.propFitWidth  ?? true,
+    stripNewlines: d.stripNewlines ?? false,
+    verseNumbers:  d.verseNumbers  ?? (cfg?.verseNumbers === true),
+    verseSuper:    d.verseSuper    ?? (cfg?.verseSuper !== false),
+  };
+}
+
 function addSlide(type) {
   const endIdx = state.slides.findIndex(s => s.type === 'end');
   const defaults = {
@@ -12703,6 +12729,16 @@ function addSlide(type) {
     qrmarker:  { label: 'Questions' },
   };
   const slide = { id: uid(), type, fixed: false, ...defaults[type] };
+  if (type === 'scripture' || type === 'point') {
+    const d = deckSlideDefaults();
+    slide.fitWidth = d.fitWidth;
+    slide.propFitWidth = d.fitWidth && d.propFitWidth; // Display 2 rides on Fit Width
+    if (type === 'scripture') {
+      slide.stripNewlines = d.stripNewlines;
+      slide.verseNumbers = d.verseNumbers;
+      slide.verseSuper = d.verseSuper;
+    }
+  }
   // Insert right after whichever slide is currently selected, so building a
   // deck in order doesn't require dragging every new slide into place. Falls
   // back to "just before END" when nothing valid is selected (or END itself is).
@@ -12789,6 +12825,7 @@ function attachHeaderHandlers() {
   document.getElementById('btn-add-custom').addEventListener('click',    () => addSlide('custom'));
   document.getElementById('btn-add-qrmarker').addEventListener('click', () => addSlide('qrmarker'));
   document.getElementById('btn-generate').addEventListener('click', generate);
+  document.getElementById('btn-deck-settings')?.addEventListener('click', e => showDeckSettingsPopover(e.currentTarget));
   document.getElementById('btn-deck-qr')?.addEventListener('click', () => {
     state.config.qrCode = !state.config.qrCode;
     saveState();
@@ -16806,6 +16843,20 @@ function applyNotesBoldToSpans(spans, boldPhrases) {
   return out;
 }
 
+// Verse numbers / superscript are per slide (new slides take the deck's
+// default from Deck Settings). Older slides without their own setting fall
+// back to whether they already carry verse numbers, then the deck default.
+function slideVerseNums(slide) {
+  if (typeof slide?.verseNumbers === 'boolean') return slide.verseNumbers;
+  return slideHasVerseNums(slide) || deckSlideDefaults().verseNumbers;
+}
+function slideVerseSuper(slide) {
+  if (typeof slide?.verseSuper === 'boolean') return slide.verseSuper;
+  const nums = (slide?.bodies || []).flat().filter(s => s && s.verseNum);
+  if (nums.length) return nums.some(s => s.super);
+  return deckSlideDefaults().verseSuper;
+}
+
 // Returns true if any body in the slide contains verse-number spans.
 function slideHasVerseNums(slide) {
   return (slide.bodies || []).some(b => (b || []).some(s => s.verseNum));
@@ -16830,7 +16881,7 @@ async function lookupBibleVerse(slide, ref, overrideBibleId = '', boldPhrases = 
   }
 
   try {
-    const wantVerseNums = state.config.verseNumbers === true;
+    const wantVerseNums = slideVerseNums(slide);
     const url = `/api/bible/search?apiKey=${encodeURIComponent(bibleApiKey)}&bibleId=${encodeURIComponent(resolvedBibleId)}&ref=${encodeURIComponent(ref)}${wantVerseNums ? '&verseNumbers=1' : ''}`;
     const res  = await fetch(url);
     const data = await res.json();
@@ -16847,7 +16898,7 @@ async function lookupBibleVerse(slide, ref, overrideBibleId = '', boldPhrases = 
     if (!text) { toast('error', 'No text returned', ref); return; }
 
     let spans = wantVerseNums
-      ? parseVerseSpans(text, state.config.verseSuper !== false)
+      ? parseVerseSpans(text, slideVerseSuper(slide))
       : [{ text: text.replace(/\uE000[\d\u2013-]+\uE001\s*/g, ''), bold: false }];
     if (boldPhrases && boldPhrases.size) spans = applyNotesBoldToSpans(spans, boldPhrases);
     // Capitalize divine pronouns right in the fetched text (visible + editable),
@@ -17055,7 +17106,7 @@ function showMacroOverridePopover(anchorEl, slide) {
 
 function showVerseFormatPopover(anchorEl, slide) {
   document.getElementById('verse-fmt-pop')?.remove();
-  const cfg = state.config;
+  const nums = slideVerseNums(slide), sup = slideVerseSuper(slide);
 
   const pop = document.createElement('div');
   pop.id = 'verse-fmt-pop';
@@ -17063,20 +17114,20 @@ function showVerseFormatPopover(anchorEl, slide) {
   pop.innerHTML = `
     <div class="vfp-title">Bible formatting</div>
     <div class="vfp-row" id="vfp-nums-row">
-      <div class="toggle${cfg.verseNumbers ? ' on' : ''}" id="vfp-nums"></div>
+      <div class="toggle${nums ? ' on' : ''}" id="vfp-nums"></div>
       <div class="vfp-label">
         <span>Verse numbers</span>
         <small>Add the number in front of each verse</small>
       </div>
     </div>
-    <div class="vfp-row${cfg.verseNumbers ? '' : ' vfp-disabled'}" id="vfp-super-row">
-      <div class="toggle${cfg.verseSuper !== false ? ' on' : ''}" id="vfp-super"></div>
+    <div class="vfp-row${nums ? '' : ' vfp-disabled'}" id="vfp-super-row">
+      <div class="toggle${sup ? ' on' : ''}" id="vfp-super"></div>
       <div class="vfp-label">
         <span>Superscript</span>
         <small>Raise the number above the line</small>
       </div>
     </div>
-    <div class="vfp-foot">Applies to Bible lookups. ${slide.reference ? 'Changing this re-fetches this verse.' : 'Look up a verse to apply.'}</div>
+    <div class="vfp-foot">This slide only — new slides use the deck's default (Deck Settings, in the Deck header). ${slide.reference ? 'Changing this re-fetches this verse.' : 'Look up a verse to apply.'}</div>
   `;
   document.body.appendChild(pop);
 
@@ -17099,8 +17150,9 @@ function showVerseFormatPopover(anchorEl, slide) {
 
   // Verse numbers toggle
   pop.querySelector('#vfp-nums').addEventListener('click', async () => {
-    const turningOn = !cfg.verseNumbers;
-    cfg.verseNumbers = turningOn;
+    const turningOn = !slideVerseNums(slide);
+    slide.verseSuper = slideVerseSuper(slide); // pin it before the numbers change
+    slide.verseNumbers = turningOn;
     saveState();
     pop.querySelector('#vfp-nums').classList.toggle('on', turningOn);
     pop.querySelector('#vfp-super-row').classList.toggle('vfp-disabled', !turningOn);
@@ -17123,15 +17175,63 @@ function showVerseFormatPopover(anchorEl, slide) {
 
   // Superscript toggle
   pop.querySelector('#vfp-super').addEventListener('click', () => {
-    if (!cfg.verseNumbers) return;
-    cfg.verseSuper = cfg.verseSuper === false ? true : false;
+    if (!slideVerseNums(slide)) return;
+    slide.verseSuper = !slideVerseSuper(slide);
     saveState();
-    pop.querySelector('#vfp-super').classList.toggle('on', cfg.verseSuper !== false);
+    pop.querySelector('#vfp-super').classList.toggle('on', slide.verseSuper);
     if (slideHasVerseNums(slide)) {
-      applyVerseSuper(slide, cfg.verseSuper !== false);
+      applyVerseSuper(slide, slide.verseSuper);
       saveState();
       renderMain();
     }
+  });
+}
+
+// ─── Deck Settings (⚙ in the Deck header) ─────────────────────────────────────
+// What new Scripture/Point slides in THIS deck start with. Existing slides are
+// untouched, and every slide can still be toggled on its own.
+function showDeckSettingsPopover(anchorEl) {
+  const existing = document.getElementById('deck-settings-pop');
+  if (existing) { existing.remove(); return; }
+  const rows = [
+    { key: 'fitWidth',      label: 'Fit Width',       sub: 'Box hugs the text width (Scripture + Point)' },
+    { key: 'propFitWidth',  label: '+ Display 2',     sub: 'Fit Width on the ' + dn('ledWall') + ' too', dep: 'fitWidth' },
+    { key: 'stripNewlines', label: 'Strip',           sub: 'Remove line breaks from Scripture text' },
+    { key: 'verseNumbers',  label: 'Verse numbers',   sub: 'Number in front of each verse on Bible lookup' },
+    { key: 'verseSuper',    label: 'Superscript',     sub: 'Raise the verse number above the line', dep: 'verseNumbers' },
+  ];
+  const pop = document.createElement('div');
+  pop.id = 'deck-settings-pop';
+  pop.className = 'verse-fmt-pop deck-settings-pop';
+  const paint = () => {
+    const d = deckSlideDefaults();
+    pop.innerHTML = `
+      <div class="vfp-title">Deck Settings</div>
+      <div class="dsp-sub">New slides in this deck start with:</div>
+      ${rows.map(r => `
+        <div class="vfp-row${r.dep && !d[r.dep] ? ' vfp-disabled' : ''}${r.dep ? ' dsp-child' : ''}" data-key="${r.key}">
+          <div class="toggle${d[r.key] ? ' on' : ''}"></div>
+          <div class="vfp-label"><span>${esc(r.label)}</span><small>${esc(r.sub)}</small></div>
+        </div>`).join('')}
+      <div class="vfp-foot">Slides you already made keep their own settings. You can still change any slide on its own.</div>`;
+  };
+  paint();
+  document.body.appendChild(pop);
+  const r = anchorEl.getBoundingClientRect();
+  const pw = pop.offsetWidth;
+  pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pw - 8)) + 'px';
+  pop.style.top  = (r.bottom + 6) + 'px';
+  const close = () => { pop.remove(); document.removeEventListener('mousedown', onDoc, true); };
+  function onDoc(e) { if (!pop.contains(e.target) && !anchorEl.contains(e.target)) close(); }
+  setTimeout(() => document.addEventListener('mousedown', onDoc, true), 0);
+  pop.addEventListener('click', e => {
+    const row = e.target.closest('.vfp-row[data-key]');
+    if (!row || row.classList.contains('vfp-disabled')) return;
+    const d = deckSlideDefaults();
+    d[row.dataset.key] = !d[row.dataset.key];
+    state.config.slideDefaults = d;
+    saveState();
+    paint();
   });
 }
 
