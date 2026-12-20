@@ -2,9 +2,16 @@
 
 // ─── Version & Changelog ──────────────────────────────────────────────────────
 
-const APP_VERSION = '4.47.0-beta.3';
+const APP_VERSION = '4.47.0-beta.4';
 
 const CHANGELOG = [
+  {
+    version: '4.47.0-beta.4',
+    date: '2026-12-20',
+    changes: [
+      "Fixed: after an export on ProPresenter 22, the result window now says which workspace the deck went into and whether the LED wall props were updated.",
+    ],
+  },
   {
     version: '4.47.0-beta.3',
     date: '2026-12-20',

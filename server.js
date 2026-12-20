@@ -1691,6 +1691,7 @@ app.post('/api/generate', async (req, res) => {
         propsInstalled: result.propsInstalled !== false,
         propsError: result.propsError || null,
         propCollectionName: result.propCollectionName || null,
+        pro7v22: !!result.pro7v22, imported: result.imported, workspace: result.workspace || null,
         pro7Relaunched,
       });
     }
@@ -1762,6 +1763,7 @@ app.post('/api/generate', async (req, res) => {
       propsInstalled: result.propsInstalled !== false,
       propsError: result.propsError || null,
       propCollectionName: result.propCollectionName || null,
+      pro7v22: !!result.pro7v22, imported: result.imported, workspace: result.workspace || null,
       pro7Relaunched,
     });
   } catch (err) {
