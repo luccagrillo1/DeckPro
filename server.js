@@ -13,6 +13,7 @@ const { extractScheme, listPresentations } = require('./extractScheme');
 const { diffPresentations } = require('./diffPresentation');
 const library              = require('./library');
 const cloud                = require('./cloudSync');
+const pro7v22              = require('./pro7v22');
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
@@ -199,6 +200,10 @@ app.get('/api/setup/doctor', (req, res) => {
       pro7: {
         candidates: pro7WorkspaceCandidates(),
         savedFolderStatus,
+        // 22+: the folders above are the pre-22 copy Pro7 no longer reads.
+        version: pro7v22.pro7AppVersion(),
+        v22: pro7v22.isPro722(),
+        workspaces: pro7v22.isPro722() ? pro7v22.listWorkspaces().map(({ rootPath, ...w }) => w) : [],
       },
     });
   } catch (err) { res.status(500).json({ ok: false, error: err.message }); }
@@ -558,6 +563,10 @@ function dismissPro7QuitDialog() {
 // Bring ProPresenter to the front while DeckPro quits it, so its own "are you
 // sure?" prompt is right there to click (on unless turned off in Preferences;
 // the renderer reports the setting via POST /api/pro7/prefs).
+app.get('/api/pro7/version', (req, res) => {
+  res.json({ ok: true, version: pro7v22.pro7AppVersion(), v22: pro7v22.isPro722() });
+});
+
 let focusPro7OnQuit = true;
 app.post('/api/pro7/prefs', (req, res) => {
   if (typeof req.body?.focusPro7OnQuit === 'boolean') focusPro7OnQuit = req.body.focusPro7OnQuit;
@@ -1699,6 +1708,7 @@ app.post('/api/generate', async (req, res) => {
 
     // Auto-manage ProPresenter: if it's running and the deck patches the live
     // Props config, quit it (so it flushes), patch, then relaunch.
+    // On Pro7 22+ the props go into its database, which also needs it closed.
     const patchesConfig = !!spec.deliverMode;
     let pro7WasRunning = false;
     let pro7Relaunched = false;
@@ -1769,6 +1779,11 @@ app.post('/api/style-sample/export', async (req, res) => {
   try {
     const { spec, styleId, styleName, rcNames } = req.body || {};
     if (!spec || !Array.isArray(spec.slides)) return res.status(400).json({ ok: false, error: 'Missing spec' });
+    // The sample is mostly LED wall props, and reading edits back needs Pro7's
+    // database — neither works on 22 yet (see pro7v22.js).
+    if (pro7v22.isPro722()) {
+      return res.json({ ok: false, error: 'Style samples don\'t work with ProPresenter 22 yet: it keeps props and your edits in its own database, which DeckPro can\'t write to or read yet.' });
+    }
     const bank = propBank(3);
     // A look-only deck: own prop collection, no deck history/merge, no macros.
     Object.assign(spec, {
@@ -1778,7 +1793,7 @@ app.post('/api/style-sample/export', async (req, res) => {
     });
     _exportCancelRequested = false;
     let pro7WasRunning = false, pro7Relaunched = false;
-    if (spec.autoManagePro7 === true && pro7IsRunning()) {
+    if (spec.autoManagePro7 === true && !pro7v22.isPro722() && pro7IsRunning()) {
       pro7WasRunning = true;
       const quit = await quitPro7AndWait(60000, () => _exportCancelRequested);
       if (quit === 'cancelled') { if (pro7IsRunning()) launchPro7(); return res.json({ ok: false, cancelled: true }); }
@@ -1823,6 +1838,11 @@ app.get('/api/style-sample', (req, res) => {
 app.post('/api/style-sample/read', async (req, res) => {
   try {
     if (!fs.existsSync(STYLE_SAMPLE_FILE)) return res.json({ ok: false, error: 'No style sample has been exported yet.' });
+    // Pro7 22+ keeps your edits in its database, not in the file DeckPro
+    // handed it, so reading the file back would find no changes at all.
+    if (pro7v22.isPro722()) {
+      return res.json({ ok: false, error: 'Import Style Sample does not work with ProPresenter 22 yet: your edits are saved in ProPresenter\'s database, which DeckPro can\'t read yet.' });
+    }
     const record = JSON.parse(fs.readFileSync(STYLE_SAMPLE_FILE, 'utf8'));
     if (!record.path || !fs.existsSync(record.path)) {
       return res.json({ ok: false, error: 'The style sample is no longer in your ProPresenter library — export a new one.' });

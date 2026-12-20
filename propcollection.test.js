@@ -11,6 +11,8 @@ const protobuf = require('protobufjs');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'deckpro-propcoll-'));
 // Props-config backups prune to the newest 10 — never let a test push real ones out.
 process.env.DECKPRO_DATA_DIR = path.join(tmp, 'data');
+// This test covers the pre-22 folder delivery; pro7v22.test.js covers 22+.
+process.env.DECKPRO_PRO7_VERSION = '21.4';
 
 const { encode } = require('./encode.js');
 

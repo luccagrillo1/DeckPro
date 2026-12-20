@@ -18,6 +18,7 @@ const path = require('path');
 const os = require('os');
 const { buildPresentation, resolveStyle } = require('./builder');
 const { buildAllPropCues, encodePropDocument, decodePropDocument } = require('./buildProp');
+const pro7v22 = require('./pro7v22');
 
 // ─── Pro7 config backup safety net ──────────────────────────────────────────
 // Before each export we patch Pro7's Configuration/Props in place. Keep a
@@ -941,6 +942,20 @@ async function encode(spec, outputPath, opts = {}) {
     };
   }
 
+  // ProPresenter 22+: the library lives in Pro7's database, so the old folder
+  // write below would land somewhere Pro7 never reads. Hand the file to Pro7's
+  // own import instead (see pro7v22.js).
+  if (spec.deliverMode && pro7v22.isPro722()) {
+    // Props first, while ProPresenter is still closed; the import then opens it.
+    const props = await pro7v22.deliverProps(propBuf, bank);
+    const [presPath] = pro7v22.writeImportFiles([{ safeName, buf: presentationBuf }]);
+    const imported = await pro7v22.importIntoPro7([presPath]);
+    return { presentationBytes: presentationBuf.length, props: [], presentationPath: presPath, delivered: true,
+      pro7v22: true, imported, workspace: pro7v22.activeWorkspace()?.name || null,
+      propsBackup: props.backup ? path.basename(props.backup) : null, propsInstalled: props.installed, propsError: props.error,
+      propCollectionName: bank.name, presentationSnapshot, propCuesSnapshot: null };
+  }
+
   // Deliver mode — write presentation to library, inject prop cues into Configuration/Props
   if (spec.deliverMode) {
     const libraryDir = getPro7LibraryPath(spec.pro7LibraryFolder || '', spec.pro7RootFolder || '');
@@ -1037,6 +1052,21 @@ async function encodeDeliverPair(specA, specB, opts = {}) {
   const { buffer: bufA, snapshot: snapshotA } = await encodeToBufferWithMerge(specA, propUuidMap, mergeChangesA);
   const { buffer: bufB, snapshot: snapshotB } = await encodeToBufferWithMerge(specB, propUuidMap, mergeChangesB);
 
+  if (pro7v22.isPro722()) {
+    const props = await pro7v22.deliverProps(propBuf, bank);
+    const [pathA, pathB] = pro7v22.writeImportFiles([{ safeName: safeA, buf: bufA }, { safeName: safeB, buf: bufB }]);
+    const imported = await pro7v22.importIntoPro7([pathA, pathB]);
+    return {
+      delivered: true, pro7v22: true, imported, workspace: pro7v22.activeWorkspace()?.name || null,
+      propCollectionName: bank.name,
+      presentations: [
+        { fileName: `${safeA}.pro`, path: pathA, bytes: bufA.length, snapshot: snapshotA },
+        { fileName: `${safeB}.pro`, path: pathB, bytes: bufB.length, snapshot: snapshotB },
+      ],
+      propsBackup: props.backup ? path.basename(props.backup) : null, propsInstalled: props.installed, propsError: props.error,
+    };
+  }
+
   const libraryDir = getPro7LibraryPath(specA.pro7LibraryFolder || '', specA.pro7RootFolder || '');
   fs.mkdirSync(libraryDir, { recursive: true });
 
@@ -1095,4 +1125,13 @@ async function readConfigPropCues(uuids, pro7RootFolder = '') {
   return Object.fromEntries((doc.cues || []).filter(c => want.has(c.uuid?.string)).map(c => [c.uuid.string, c]));
 }
 
-module.exports = { encode, readConfigPropCues, propBank, encodeDeliverPair, encodeToBuffer, encodeToBufferWithMerge, decodePresentationBuffer, listPropsBackups, restorePropsBackup, getPropsConfigPath };
+/** The encoded prop document a deck would deliver (same slots/cues encode() uses). */
+async function buildPropsForSpec(spec) {
+  const bank = propBank(spec.propCollection);
+  const { propSpecs } = collectPropSpecs(spec.slides || [], spec.responses || {}, !!spec.includeResponseCard, spec.propCollection);
+  fillUnusedSlots(propSpecs, bank);
+  if (!propSpecs.length) return { bank, propBuf: null };
+  return { bank, propBuf: await encodePropDocument(buildAllPropCues(propSpecs, spec.style || {}, bank.name)) };
+}
+
+module.exports = { buildPropsForSpec, encode, readConfigPropCues, propBank, encodeDeliverPair, encodeToBuffer, encodeToBufferWithMerge, decodePresentationBuffer, listPropsBackups, restorePropsBackup, getPropsConfigPath };

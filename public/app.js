@@ -2,9 +2,19 @@
 
 // ─── Version & Changelog ──────────────────────────────────────────────────────
 
-const APP_VERSION = '4.47.0-beta.2';
+const APP_VERSION = '4.47.0-beta.3';
 
 const CHANGELOG = [
+  {
+    version: '4.47.0-beta.3',
+    date: '2026-12-20',
+    changes: [
+      "Fixed: exports on ProPresenter 22 never showed up. ProPresenter 22 keeps its library and props in a database and no longer reads the folders DeckPro wrote to. DeckPro now sends the deck in through ProPresenter's own import, into the library that's open in your current workspace.",
+      "LED wall props now work on ProPresenter 22. DeckPro writes them straight into the workspace that's open in ProPresenter, so ProPresenter has to be closed while you export (turn on \"Auto-manage ProPresenter on export\" and DeckPro does this for you). DeckPro backs up the workspace before every change.",
+      "On ProPresenter 22, exporting a deck again adds a new copy ending in \"-1\". Delete the old copy in ProPresenter. Its props are updated either way.",
+      "Style samples don't work on ProPresenter 22 yet, and DeckPro tells you so. Setup now lists your ProPresenter 22 workspaces and shows which one is open.",
+    ],
+  },
   {
     version: '4.47.0-beta.2',
     date: '2026-12-09',
@@ -8475,6 +8485,21 @@ function setupScanHTML(data, cfg) {
       + `<span class="dr-meta">${esc(libs)}${c.propsConfigExists ? ' · Props ready' : ''}</span></div>`;
   }).join('');
 
+  // ProPresenter 22+ reads its library from a database, not these folders —
+  // show the workspaces it actually uses instead.
+  if (data.pro7?.v22) {
+    rows.push({ label: 'ProPresenter', value: tick(true) + ' ' + esc(data.pro7.version || '22+')
+      + ' — decks go in through ProPresenter\'s own import' });
+    const ws = data.pro7.workspaces || [];
+    const wRows = ws.map(w => `<div class="dr-candidate">${w.active ? tick(true) : '<span class="dr-meta">○</span>'} <span class="dr-path">${esc(w.name)}</span>`
+      + `<span class="dr-meta">${w.cloud ? 'Cloud' : 'Local'}${w.active ? ' · open now — decks go here' : ''}</span></div>`).join('');
+    return `<div class="setup-doctor">`
+      + rows.map(r => `<div class="dr-row"><span class="dr-lbl">${esc(r.label)}</span><span class="dr-val">${r.value}</span></div>`).join('')
+      + `<div class="dr-section">ProPresenter workspaces (${ws.length})</div>${wRows}`
+      + `<div class="dr-meta">${warn('LED wall props are written straight into the open workspace, so ProPresenter has to be closed when you export. Folders from before the upgrade are no longer used.')}</div>`
+      + `</div>`;
+  }
+
   return `<div class="setup-doctor">`
     + rows.map(r => `<div class="dr-row"><span class="dr-lbl">${esc(r.label)}</span><span class="dr-val">${r.value}</span></div>`).join('')
     + (candidates.length ? `<div class="dr-section">Pro7 folders found (${candidates.length})</div>${cRows}` : `<div class="dr-section">No Pro7 folders found</div>`)
@@ -14343,14 +14368,17 @@ async function runGenerate(btn, deliverMode = false) {
       specNoQR.autoManagePro7 = state.config.autoManagePro7 === true;
       specQR.autoManagePro7   = state.config.autoManagePro7 === true;
 
-      const steps = [
-        'Building presentations',
-        'Writing to ProPresenter library (2 files)',
-        'Writing props (shared)',
-      ];
+      const v22 = await pro7UsesDatabase();
+      const steps = v22
+        ? ['Building presentations', 'Writing props (shared)', 'Importing into ProPresenter (2 files)']
+        : [
+            'Building presentations',
+            'Writing to ProPresenter library (2 files)',
+            'Writing props (shared)',
+          ];
       if (specNoQR.autoManagePro7) {
         steps.unshift('Closing ProPresenter (if open)');
-        steps.push('Relaunching ProPresenter');
+        if (!v22) steps.push('Relaunching ProPresenter'); // on 22 the import reopens it
       }
       const lastStep = steps.length - 1;
       const postGenerate = (extra) => fetch('/api/generate', {
@@ -14425,14 +14453,17 @@ async function runGenerate(btn, deliverMode = false) {
     spec.deliverMode = true;
     spec.autoManagePro7 = state.config.autoManagePro7 === true;
 
-    const steps = [
-      'Building presentation',
-      'Writing to ProPresenter library',
-      'Writing props',
-    ];
+    const v22 = await pro7UsesDatabase();
+    const steps = v22
+      ? ['Building presentation', 'Writing props', 'Importing into ProPresenter']
+      : [
+          'Building presentation',
+          'Writing to ProPresenter library',
+          'Writing props',
+        ];
     if (spec.autoManagePro7) {
       steps.unshift('Closing ProPresenter (if open)');
-      steps.push('Relaunching ProPresenter');
+      if (!v22) steps.push('Relaunching ProPresenter'); // on 22 the import reopens it
     }
     const lastStep = steps.length - 1;
     const postGenerate = (extra) => fetch('/api/generate', {
@@ -16672,6 +16703,16 @@ function initGenHistory() {
   });
 }
 
+// ProPresenter 22+ takes decks through its own import and keeps props in a
+// database (see pro7v22.js) — the export overlay shows different steps for it.
+let _pro7V22 = null;
+async function pro7UsesDatabase() {
+  if (_pro7V22 !== null) return _pro7V22;
+  try { _pro7V22 = !!(await (await fetch('/api/pro7/version')).json()).v22; }
+  catch (_) { return false; }
+  return _pro7V22;
+}
+
 function showGenerateModal(data, spec) {
   const modal = document.getElementById('gen-modal');
   const body  = document.getElementById('gen-modal-body');
@@ -16697,7 +16738,18 @@ function showGenerateModal(data, spec) {
     .map(([type, n]) => `<span class="gen-breakdown-chip icon-${type}">${n} ${type}</span>`)
     .join('');
 
-  const propSection = data.props && data.props.length
+  const propSection = data.pro7v22
+    ? `<div class="gen-modal-filename" style="margin-top:0">
+        <div style="font-weight:600;color:var(--text);font-size:12px;margin-bottom:4px">ProPresenter 22</div>
+        <div>${data.imported === false
+          ? 'DeckPro couldn\'t open ProPresenter. Double-click the file below to import it.'
+          : `Imported into ProPresenter's open library${data.workspace ? ` in the "${esc(data.workspace)}" workspace` : ''}.`}
+          If an older copy of this deck is in that library, ProPresenter names the new one with "-1" on the end. Delete the old one.</div>
+        <div style="margin-top:4px">${data.propsInstalled === false
+          ? esc(data.propsError || 'The LED wall props were not updated.')
+          : `LED wall props updated in the "${esc(data.propCollectionName || 'DeckPro Slot 1')}" collection.`}</div>
+      </div>`
+    : data.props && data.props.length
     ? `<div class="gen-modal-filename" style="margin-top:0">
         <div style="font-weight:600;color:var(--text);font-size:12px;margin-bottom:4px">${data.props.length} Prop file${data.props.length > 1 ? 's' : ''}</div>
         ${data.props.map(p => `<div>${esc(p.path)}</div>`).join('')}

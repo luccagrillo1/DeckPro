@@ -7,7 +7,18 @@ A local web app that generates ProPresenter 7 (.pro) presentation files automati
 - **Backend**: Node.js with `protobufjs` — encodes output as Pro7 protobuf binary (.pro files)
 - **Frontend**: Web UI (React or plain HTML/JS) — slide builder with per-slide panels and a queue sidebar
 - **Proto schema**: Already cloned at `~/pro7-decode/ProPresenter7-Proto/` — this is the reverse-engineered Pro7 protobuf schema from https://github.com/greyshirtguy/ProPresenter7-Proto
-- **Pro7 version**: 20.0.1 (protobuf binary format, NOT JSON)
+- **Pro7 version**: 22.1 on the dev Mac (Dec 2026). `.pro` files are still protobuf binary, but see "ProPresenter 22" below — 22 no longer reads libraries/props from disk.
+
+## ProPresenter 22 (storage changed)
+- 22 copies the old `UserWorkspaces/ProPresenter` folder once on first launch, then never reads it again. Writing `.pro` files to `Libraries/` or patching `Configuration/Props` there silently does nothing.
+- Workspaces: `~/Library/Application Support/RenewedVision/ProPresenter/Workspaces/registry-v1.sqlite3` (`workspaces` table; `meta.active_local_uuid` = open workspace; `cloud_uuid` set = Cloud workspace).
+- Each workspace: `Workspaces/<uuid>/DocumentStore/workspace-v1.sqlite3`, table `workspace_streams` — one row per document (`kind` = Presentation / Props / Macros / Stage …, `core_path` = `Library/Name` for presentations). `snapshot` is a **Loro CRDT** doc (`loro-crdt` npm reads it; root map `root`), plus `version_vector`, `sha256`, `byte_count`, `last_shared_version_vector` (cloud sync).
+- The Loro doc is Pro7's own model, NOT a 1:1 protobuf dump: UUID messages → plain strings, `cues` → map keyed by cue UUID, `cue_groups` → `cue_group_placements`, oneofs → `{__tag, <variant>}`, many empty strings → null, some fields dropped. Props doc: `root.prop_collections[]` each with its own `cues` list (migrated DeckPro Slot UUIDs kept).
+- What DeckPro does on 22 now (`pro7v22.js`): props first — `pro7doc.writePropCues` edits the open workspace's Props doc (Pro7 must be closed; DocumentStore db backed up to `<data>/pro7-22-backups/`; edits are Loro ops on Pro7's own doc with a stable DeckPro peer id, then snapshot/version_vector/sha256/byte_count/updated_at_ms are rewritten, last_shared_* left alone so Cloud uploads it). Then presentations go to `<data>/pro7-import/` and are opened with `open -a ProPresenter`, which imports into the active library of the active workspace and reopens Pro7 (re-import of the same name → "Name-1" on 22.1; no API delete). Style samples and hand-edit merge are blocked on 22.
+- `pro7doc.js` converter rules (DROP/ADD/ALWAYS_OBJECT/ONEOF_NULL/NULL_IF_EMPTY/VALUE_TYPES/VALUE_ARRAYS) match Pro7 exactly for prop cues; presentation cues still differ (media, notes, text_scroller…) — run `node scripts/pro7-22-corpus-check.js` after any Pro7 update (exits 1 if props drift). Use `loro-crdt` pinned to Pro7's Loro (22.1 ships loro 1.17.1).
+- Verified 2026-12-20 on Pro7 22.1: props written into LocalTesting render correctly (API `/v1/prop/<uuid>/thumbnail`). Cloud workspace write NOT verified with a sync (test was rolled back from backup).
+- Pro7 22 API: random port (lsof), `/version`, `/v1/library/<uuid>`, `/v1/presentation/<uuid>`, `/v1/props`, `/v1/prop_collections` — no import or delete endpoints.
+- Tests force the version with `DECKPRO_PRO7_VERSION` and `DECKPRO_PRO7_BASE`; `DECKPRO_NO_PRO7_IMPORT=1` / `DECKPRO_E2E=1` never open the real Pro7.
 
 ## File Format
 Pro7 `.pro` files are protobuf binary. They're decoded using `protobufjs` and the `rv.data.Presentation` type from `propresenter.proto`. To inspect a real presentation file, regenerate the decoded JSON on demand rather than looking for a committed copy: `node decode.js path/to/file.pro > output.json`.
